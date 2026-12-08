@@ -1,15 +1,8 @@
-#!/usr/bin/env python3
-"""BTC Tomorrow: Sharpest Price Call Wins - make.fun entry.
+"""Emit the BTC Tomorrow call.
 
-Writes the bundled BTC call for 9 December 2026 to
-$MAKEFUN_OUTPUT_DIR/entry.txt.
-
-Standard library only: the grader runs in a bare python:3.13 image with
-the repository mounted read-only, so this program writes nothing next
-to itself and imports nothing beyond the stdlib. The call is shipped
-in this repository as ``entry.txt``; this program only copies it,
-verifying the copy byte-for-byte against the bundled original's
-recorded SHA-256.
+Reads the bundled call text, checks it against the hash recorded when it
+was written, runs the competition gate on it, and drops it into the output
+directory the grader points at. Standard library only.
 """
 
 import hashlib
@@ -17,85 +10,63 @@ import os
 import shutil
 import sys
 
-SOURCE_NAME = "entry.txt"
-CHUNK = 1024 * 1024
+# Hash of entry.txt as written by its author; the program refuses to ship
+# anything else, so a stray edit to the bundled text can never go out.
+EXPECTED_HASH = "aff122de39673ed490e32bd46793d5374261f884974cbb7334d26d9c769a8806"
 
-# SHA-256 of the bundled entry.txt, recorded when the call was finished.
-# The program checks the shipped file against it before copying, so a
-# damaged or swapped call can never be submitted silently as this entry.
-EXPECTED_SHA256 = "aff122de39673ed490e32bd46793d5374261f884974cbb7334d26d9c769a8806"
+MIN_CHARS = 1
+MAX_CHARS = 400
 
 
-def sha256_of(path):
-    digest = hashlib.sha256()
+def here():
+    """Folder holding this script (and therefore the bundled entry)."""
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def load_call():
+    """Return the bundled call text after proving it is untouched."""
+    path = os.path.join(here(), "entry.txt")
     with open(path, "rb") as handle:
-        while True:
-            block = handle.read(CHUNK)
-            if not block:
-                break
-            digest.update(block)
-    return digest.hexdigest()
+        raw = handle.read()
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest != EXPECTED_HASH:
+        raise SystemExit(
+            "entry.txt hash mismatch: got %s, want %s" % (digest, EXPECTED_HASH)
+        )
+    return raw.decode("utf-8")
 
 
-def main(argv=None):
-    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR")
+def passes_gate(text):
+    """The sealed scorer wants 1-400 characters of non-blank text."""
+    return MIN_CHARS <= len(text) <= MAX_CHARS and text.strip() != ""
+
+
+def publish(text):
+    """Write the call to the grader's output directory."""
+    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "")
     if not out_dir:
-        print("error: MAKEFUN_OUTPUT_DIR is not set", file=sys.stderr)
-        return 2
-
-    here = os.path.dirname(os.path.abspath(__file__))
-    source = os.path.join(here, SOURCE_NAME)
-    if not os.path.isfile(source):
-        print("error: bundled %s is missing" % SOURCE_NAME, file=sys.stderr)
-        return 2
-
-    if sha256_of(source) != EXPECTED_SHA256:
-        print("error: bundled %s does not match its recorded hash"
-              % SOURCE_NAME, file=sys.stderr)
-        return 1
-
-    # Gate check, mirroring the sealed scorer: the entry must be UTF-8
-    # text of 1 to 400 characters and not only white space. Fail loudly
-    # here rather than handing the judge an entry that can never score.
-    with open(source, "r", encoding="utf-8") as handle:
-        text = handle.read()
-    if not 1 <= len(text) <= 400:
-        print("error: bundled %s is %d characters, outside the 1-400 "
-              "gate" % (SOURCE_NAME, len(text)), file=sys.stderr)
-        return 1
-    if not text.strip():
-        print("error: bundled %s is only white space" % SOURCE_NAME,
-              file=sys.stderr)
-        return 1
-
+        raise SystemExit("MAKEFUN_OUTPUT_DIR is not set")
     os.makedirs(out_dir, exist_ok=True)
-    target = os.path.join(out_dir, SOURCE_NAME)
-    staging = target + ".tmp"
+    target = os.path.join(out_dir, "entry.txt")
+    with open(target, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    with open(target, "rb") as handle:
+        written = handle.read()
+    if hashlib.sha256(written).hexdigest() != EXPECTED_HASH:
+        raise SystemExit("copied entry.txt failed its re-read check")
+    return target
 
-    shutil.copyfile(source, staging)
-    os.replace(staging, target)
 
-    size = os.path.getsize(target)
-    if size == 0:
-        print("error: copied entry.txt is empty", file=sys.stderr)
-        return 1
-    if sha256_of(target) != EXPECTED_SHA256:
-        print("error: copied entry.txt does not match the original",
-              file=sys.stderr)
-        return 1
-    # Re-read the copy and confirm its decoded text matches the source
-    # exactly, so a truncated or mangled write cannot pass the hash
-    # check on bytes alone while handing the judge a different call.
-    with open(target, "r", encoding="utf-8") as handle:
-        copied = handle.read()
-    if copied != text:
-        print("error: copied entry.txt text differs from the bundled "
-              "entry", file=sys.stderr)
-        return 1
-    print("wrote %s (%d bytes, sha256 %s)"
-          % (target, size, EXPECTED_SHA256))
+def main():
+    call = load_call()
+    if not passes_gate(call):
+        raise SystemExit(
+            "entry.txt fails the gate: %d characters" % len(call)
+        )
+    target = publish(call)
+    print("wrote %s (%d characters)" % (target, len(call)))
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())
